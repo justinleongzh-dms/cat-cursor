@@ -2,12 +2,14 @@
 #
 #   cat_art.py    = the drawings
 #   cat_brain.py  = what the cat does and where it goes
-#   cat_cursor.py = this file: shows the cat on the screen, and the menu next to the clock
+#   cat_settings.py = the settings window
+#   cat_cursor.py = this file: shows the cat on the screen, and the icon next to the clock
 #
 # The cat runs after the mouse, taps when I click, washes itself, yawns and falls asleep.
 # Shake the mouse left and right and it gets dizzy.
 #
-# Right-click the cat's icon next to the clock for the menu. Ctrl+Alt+Shift+C hides or shows the cat.
+# Starting it again while it runs opens the settings, and so does a click on the cat's face next to the clock.
+# Ctrl+Alt+Shift+C turns the cat off (normal mouse) and on again.
 #
 # What it reads: where the mouse is, and whether a mouse button was pressed. Not the keyboard, no internet.
 # What it changes: the arrow. It becomes a red laser dot, or see-through with "Only the cat". Text, resize and
@@ -33,6 +35,7 @@ sys.path.insert(0, HOME)
 
 import cat_art
 from cat_brain import Cat
+from cat_settings import SettingsWindow
 
 SETTINGS = os.path.join(HOME, "settings.json")
 LOG = os.path.join(HOME, "problem.txt")
@@ -127,6 +130,9 @@ declare(user32, "CreateCursor", w.HANDLE, w.HINSTANCE, INT, INT, INT, INT, P, P)
 declare(user32, "SetSystemCursor", w.BOOL, w.HANDLE, w.DWORD)
 declare(user32, "SystemParametersInfoW", w.BOOL, w.UINT, w.UINT, P, w.UINT)
 declare(user32, "DestroyIcon", w.BOOL, w.HICON)
+declare(user32, "FindWindowW", w.HWND, w.LPCWSTR, w.LPCWSTR)
+declare(user32, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+declare(user32, "AllowSetForegroundWindow", w.BOOL, w.DWORD)
 declare(user32, "GetIconInfo", w.BOOL, w.HANDLE, P)
 declare(user32, "CreateIconIndirect", w.HANDLE, P)
 declare(shcore, "GetDpiForMonitor", ctypes.c_long, w.HMONITOR, INT, P, P)
@@ -251,7 +257,7 @@ def starts_with_windows():
 def set_starts_with_windows(on):
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
         if on:
-            command = f'"{sys.executable}" -I "{os.path.abspath(__file__)}"'
+            command = f'"{sys.executable}" -I "{os.path.abspath(__file__)}" --quiet'
             winreg.SetValueEx(key, "CatCursor", 0, winreg.REG_SZ, command)
         else:
             winreg.DeleteValue(key, "CatCursor")
@@ -261,12 +267,10 @@ def set_starts_with_windows(on):
 
 class CatWindow:
     def __init__(self):
-        self.coat = "Ginger"
-        self.size = 44
-        self.pointer = "laser"       # or "arrow", or "cat" for only the cat
+        self.normal_look()
         self.load_settings()
 
-        self.hidden = False          # hidden by me
+        self.hidden = False          # turned off by me
         self.away = False            # hidden for a full-screen video or a locked screen
         self.on_screen = False
         self.pointer_now = "arrow"   # what Windows is showing at this moment
@@ -279,6 +283,7 @@ class CatWindow:
         self.tick_length = None
         self.icon = None
         self.menu_open = False
+        self.settings = None
 
         x, y = mouse_position()
         self.cat = Cat(x + 60, y + 90)
@@ -298,10 +303,46 @@ class CatWindow:
         self.taskbar_restarted = user32.RegisterWindowMessageW("TaskbarCreated")
         user32.RegisterHotKey(self.window, 1, 0x4007, ord("C"))
         self.show_icon()
+        self.settings = SettingsWindow(self, SIZES, POINTERS)
         mouse_clicks()               # forget clicks from before the cat was here
         self.set_tick(FAST_TICK)
 
     # ----- Settings -----
+
+    def normal_look(self):
+        self.coat = "Ginger"
+        self.eyes = "Round"
+        self.size = 44
+        self.pointer = "laser"       # or "arrow", or "cat" for only the cat
+
+    def reset(self):
+        self.normal_look()
+        self.changed()
+
+    def choose(self, what, value):
+        """what = coat, eyes, size or pointer."""
+        setattr(self, what, value)
+        self.changed()
+
+    def changed(self):
+        self.cat.moving = False
+        self.cat.tilt = 0
+        self.show_icon()
+        self.save_settings()
+
+    def turn(self, on):
+        self.hidden = not on
+        self.tick()                  # right away, not at the next tick
+        self.settings.repaint()
+
+    def starts_with_windows(self):
+        return starts_with_windows()
+
+    def set_starts_with_windows(self, on):
+        set_starts_with_windows(on)
+
+    def quit(self):
+        user32.DestroyWindow(self.window)
 
     def load_settings(self):
         try:
@@ -309,6 +350,8 @@ class CatWindow:
                 saved = json.load(f)
             if saved.get("coat") in cat_art.COATS:
                 self.coat = saved["coat"]
+            if saved.get("eyes") in cat_art.EYES:
+                self.eyes = saved["eyes"]
             if saved.get("size") in [size for _, size in SIZES]:
                 self.size = saved["size"]
             if saved.get("pointer") in [pointer for _, pointer in POINTERS]:
@@ -318,7 +361,7 @@ class CatWindow:
 
     def save_settings(self):
         with open(SETTINGS, "w", encoding="utf-8") as f:
-            json.dump({"coat": self.coat, "size": self.size, "pointer": self.pointer}, f, indent=1)
+            json.dump({"coat": self.coat, "eyes": self.eyes, "size": self.size, "pointer": self.pointer}, f, indent=1)
 
     # ----- Many times a second -----
 
@@ -333,6 +376,7 @@ class CatWindow:
         self.last_time = now
         mouse = mouse_position()
         left_click, right_click = mouse_clicks()
+        self.settings.tick(now)
 
         if now > self.next_check:    # four times a second
             self.next_check = now + 0.25
@@ -384,9 +428,9 @@ class CatWindow:
 
     def picture(self, unit):
         """The right picture of the cat, drawn once and then kept."""
-        if self.pictures_for != (self.coat, unit):
+        if self.pictures_for != (self.coat, self.eyes, unit):
             self.forget_pictures()
-            self.pictures_for = (self.coat, unit)
+            self.pictures_for = (self.coat, self.eyes, unit)
         cat = self.cat
         frames = cat_art.POSES[cat.pose][1]
         tilt = round(cat.tilt / TILT_STEP) * TILT_STEP
@@ -394,7 +438,7 @@ class CatWindow:
         if key in self.pictures:
             self.pictures.move_to_end(key)
         else:
-            drawn, width, height, tip = cat_art.draw_cat(self.coat, *key[:3], unit, cat.mirror, tilt)
+            drawn, width, height, tip = cat_art.draw_cat(self.coat, *key[:3], unit, cat.mirror, tilt, self.eyes)
             bitmap = P()
             gdiplus.GdipCreateHBITMAPFromBitmap(drawn, ctypes.byref(bitmap), 0)
             gdiplus.GdipDisposeImage(drawn)
@@ -443,12 +487,14 @@ class CatWindow:
 
     def show_icon(self):
         old = self.icon
-        face, icon = cat_art.draw_face(self.coat, 32), P()
+        face, icon = cat_art.draw_face(self.coat, 32, self.eyes), P()
         gdiplus.GdipCreateHICONFromBitmap(face, ctypes.byref(icon))
         gdiplus.GdipDisposeImage(face)
         self.icon = icon.value
         if not self.tray(1):         # change the icon, or add it if it isn't there yet
             self.tray(0)
+        if self.settings:
+            self.settings.show_icon(self.icon)
         if old:
             user32.DestroyIcon(old)
 
@@ -456,68 +502,50 @@ class CatWindow:
         if self.menu_open:
             return
         self.menu_open = True
-        TICKED, GREY, LINE = 0x8, 0x1, 0x800
-        coats = list(cat_art.COATS)
         menu = user32.CreatePopupMenu()
-        for number, name in enumerate(coats, start=1):
-            user32.AppendMenuW(menu, TICKED if name == self.coat else 0, number, name)
-        user32.AppendMenuW(menu, LINE, 0, None)
-        for number, (name, size) in enumerate(SIZES, start=21):
-            user32.AppendMenuW(menu, TICKED if size == self.size else 0, number, name)
-        user32.AppendMenuW(menu, LINE, 0, None)
-        for number, (name, pointer) in enumerate(POINTERS, start=31):
-            user32.AppendMenuW(menu, TICKED if pointer == self.pointer else 0, number, name)
-        user32.AppendMenuW(menu, LINE, 0, None)
-        user32.AppendMenuW(menu, TICKED if starts_with_windows() else 0, 42, "Start with Windows")
-        user32.AppendMenuW(menu, LINE, 0, None)
-        user32.AppendMenuW(menu, 0, 43, ("Show" if self.hidden else "Hide") + " the cat\tCtrl+Alt+Shift+C")
-        user32.AppendMenuW(menu, 0, 44, "Quit")
-
+        user32.AppendMenuW(menu, 0, 1, "Settings")
+        user32.AppendMenuW(menu, 0, 2, ("Turn the cat on" if self.hidden else "Turn the cat off") + "\tCtrl+Alt+Shift+C")
+        user32.AppendMenuW(menu, 0, 3, "Quit")
         user32.SetForegroundWindow(self.window)      # so the menu closes when I click somewhere else
         x, y = mouse_position()
         choice = user32.TrackPopupMenu(menu, 0x0100 | 0x0002, x, y, 0, self.window, None)
         user32.DestroyMenu(menu)
         self.menu_open = False
-
-        if 1 <= choice <= len(coats):
-            self.coat = coats[choice - 1]
-            self.show_icon()
-            self.save_settings()
-        elif 21 <= choice < 21 + len(SIZES):
-            self.size = SIZES[choice - 21][1]
-            self.save_settings()
-        elif 31 <= choice < 31 + len(POINTERS):
-            self.pointer = POINTERS[choice - 31][1]
-            self.cat.moving = False
-            self.cat.tilt = 0
-            self.save_settings()
-        elif choice == 42:
-            set_starts_with_windows(not starts_with_windows())
-        elif choice == 43:
-            self.hidden = not self.hidden
-        elif choice == 44:
-            user32.DestroyWindow(self.window)
+        if choice == 1:
+            self.settings.open()
+        elif choice == 2:
+            self.turn(on=self.hidden)
+        elif choice == 3:
+            self.quit()
 
     # ----- Messages from Windows -----
 
     def on_message(self, window, message, wparam, lparam):
         try:
             return self.handle(window, message, wparam, lparam)
-        except Exception:            # something is wrong in this program: write it down, tidy up and stop
-            bring_back_arrow()
-            with open(LOG, "w", encoding="utf-8") as f:
-                traceback.print_exc(file=f)
-            user32.PostQuitMessage(1)
+        except Exception:
+            self.stop_after_problem()
             return 0
+
+    def stop_after_problem(self):
+        """Something is wrong in this program: write it down, tidy up and stop."""
+        bring_back_arrow()
+        with open(LOG, "w", encoding="utf-8") as f:
+            traceback.print_exc(file=f)
+        user32.PostQuitMessage(1)
 
     def handle(self, window, message, wparam, lparam):
         if message == 0x0113:                                    # timer
             self.tick()
         elif message == 0x8001:                                  # the icon next to the clock
-            if lparam & 0xFFFF in (0x0202, 0x0205):
+            if lparam & 0xFFFF == 0x0202:                        # left click
+                self.settings.open()
+            if lparam & 0xFFFF == 0x0205:                        # right click
                 self.show_menu()
+        elif message == 0x8002:                                  # started again while already running
+            self.settings.open()
         elif message == 0x0312:                                  # Ctrl+Alt+Shift+C
-            self.hidden = not self.hidden
+            self.turn(on=self.hidden)
         elif message == 0x0021:                                  # never take the keyboard
             return 3
         elif message == 0x0002:                                  # closed
@@ -534,11 +562,13 @@ class CatWindow:
         return 0
 
 
-def run():
-    """Show the cat until it is closed."""
+def run(quiet=False):
+    """Show the cat until it is closed. quiet = without opening the settings."""
     user32.SetProcessDpiAwarenessContext(P(-4))      # stay sharp on screens with different scaling
     cat_art.start_drawing_tools()
     cat_window = CatWindow()
+    if not quiet:
+        cat_window.settings.open()
     message = w.MSG()
     try:
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
@@ -555,8 +585,11 @@ def main():
         return
     only_one = kernel32.CreateMutexW(None, False, "Local\\CatCursor")
     if ctypes.get_last_error() == 183:
-        return                       # a cat is already on the screen
-    run()
+        # A cat is already on the screen: open its settings
+        user32.AllowSetForegroundWindow(0xFFFFFFFF)
+        user32.PostMessageW(user32.FindWindowW("CatCursor", None), 0x8002, 0, 0)
+        return
+    run(quiet="--quiet" in sys.argv)
 
 
 if __name__ == "__main__":

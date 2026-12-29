@@ -222,7 +222,7 @@ class Cat:
         if self.clock < self.happy_until:
             eyes = "happy"
         elif self.clock > self.next_blink:
-            eyes = "closed"
+            eyes = "blink"
             if self.clock > self.next_blink + 0.14:
                 self.next_blink = self.clock + random.uniform(2, 5.5)
         self.extra = (eyes, look, up)

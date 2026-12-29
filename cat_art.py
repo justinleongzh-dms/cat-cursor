@@ -46,12 +46,24 @@ COATS = {
 }
 
 
+# ---------- The eyes ----------
+# For each choice: what the eyes look like in each mood. A mood that isn't listed is drawn as it is.
+
+EYES = {
+    "Round": {"blink": "closed", "tap": "wide"},
+    "Squeezed": dict.fromkeys(("open", "wide", "happy", "blink", "tap"), "squeezed"),        # > <
+    "Smiling": dict.fromkeys(("open", "wide", "happy", "blink", "tap"), "happy"),            # ^ ^
+    "Mix": {"blink": "closed", "tap": "squeezed", "happy": "squeezed"},     # round, and > < when it taps or is happy
+}
+
+
 # ---------- Collecting shapes ----------
 
 class Drawing:
     """A list of shapes. They are painted later, first their light edges and then their colours."""
 
-    def __init__(self):
+    def __init__(self, eyes="Round"):
+        self.eyes = EYES[eyes]
         self.shapes = []
         self.places = [(1, 0, 0, 1, 0, 0)]
         self.ear_tip = (0, 0)
@@ -143,10 +155,15 @@ def draw_leg(d, coat, hip, foot, far=False, width=8.5, bend=2.5):
 
 def draw_eye(d, coat, x, y, rx, state, side):
     line = coat["line"]
+    state = d.eyes.get(state, state)
+    if coat["pattern"] == "patches" and side < 0:
+        line = 0xFFF3E4D2            # this eye is on the dark patch
     if state == "closed":
         d.line([(x - rx, y), (x, y + 2.6), (x + rx, y)], 1.7, line)
     elif state == "happy":
         d.line([(x - rx, y + 2), (x, y - 1.6), (x + rx, y + 2)], 1.7, line)
+    elif state == "squeezed":
+        d.line([(x + side * rx, y - 4.6), (x - side * rx * 0.75, y), (x + side * rx, y + 4.6)], 2.5, line, bend=0)
     elif state == "dizzy":
         spiral = []
         for i in range(19):
@@ -296,7 +313,7 @@ def pose_swat(d, coat, t, extra):
     reach = (side * (7 + 22 * lift + 5 * tap), -6 - 58 * lift + 14 * tap)
     draw_sitting_body(d, coat, 0.6, left_arm=reach if side < 0 else None, right_arm=reach if side > 0 else None)
     with d.at(side * 2.5 * lift, -57, turn=side * 7 * lift):
-        draw_head(d, coat, side * 0.7 * lift, "wide", up=lift)
+        draw_head(d, coat, side * 0.7 * lift, "tap", up=lift)
     draw_arm(d, coat, side, reach)
 
 
@@ -559,10 +576,10 @@ def paint(drawing, scale, box):
     return small, width, height
 
 
-def draw_cat(coat_name, pose, frame, extra, scale, mirror=False, tilt=0):
+def draw_cat(coat_name, pose, frame, extra, scale, mirror=False, tilt=0, eyes="Round"):
     """One picture of the cat. Also gives the spot between the ears, in pixels from the picture's corner."""
     function, count = POSES[pose]
-    drawing = Drawing()
+    drawing = Drawing(eyes)
     with drawing.at(0, 0, turn=0, wide=-1 if mirror else 1):
         with drawing.at(0, -25, turn=tilt):
             with drawing.at(0, 25):
@@ -573,11 +590,11 @@ def draw_cat(coat_name, pose, frame, extra, scale, mirror=False, tilt=0):
     return picture, width, height, ((tip_x - LEFT) * scale, (tip_y - TOP) * scale)
 
 
-def draw_face(coat_name, pixels):
-    """Only the head, for the icon next to the clock."""
-    drawing = Drawing()
-    draw_head(drawing, COATS[coat_name])
-    return paint(drawing, pixels / 56, (-28, -33, 56, 56))[0]
+def draw_face(coat_name, pixels, eyes="Round", mood="open"):
+    """Only the head, for the icon next to the clock and the settings."""
+    drawing = Drawing(eyes)
+    draw_head(drawing, COATS[coat_name], eyes=mood)
+    return paint(drawing, pixels / 60, (-30, -35, 60, 60))[0]
 
 
 def draw_laser(pixels, link=False):
@@ -609,7 +626,7 @@ def save_png(picture, path):
     return gdiplus.GdipSaveImageToFile(picture, path, ctypes.byref(PNG), None)
 
 
-EXTRAS = {"sit": [(eyes, look, up) for eyes in ("open", "closed", "happy") for look in (0, -0.5, 0.5) for up in (0, 1)],
+EXTRAS = {"sit": [(eyes, look, up) for eyes in ("open", "blink", "happy") for look in (0, -0.5, 0.5) for up in (0, 1)],
           "swat": [-1, 1]}
 
 

@@ -22,20 +22,20 @@ I saw a paid cat cursor and wanted to make my own. I made this one with Claude. 
 
 ## Change it
 
-Right-click the cat's face next to the clock. It may be behind the little **^**.
+Open `start.pyw` again, or click the cat's face next to the clock (it may be behind the little **^**). That opens the settings:
 
-- Six cats: Ginger, Midnight, Smoke, Patches, Latte and Tuxedo
-- Four sizes
+<img src="settings.png" width="420" alt="The settings window">
+
+- **Turn off** gives me my normal mouse back. Ctrl+Alt+Shift+C does the same, and turns the cat on again.
+- Six cats, four kinds of eyes, four sizes
 - Red laser pointer, normal arrow, or only the cat
-- Start with Windows
-- Hide the cat, also with Ctrl+Alt+Shift+C
-- Quit
+- Every choice works right away, and closing the window keeps it
 
 ## Is it safe?
 
 It only looks at where the mouse is and whether I clicked. It doesn't read the keyboard and doesn't go online.
 
-It changes the arrow while it runs, and puts it back when I hide the cat or quit. If it crashes, a small helper puts the arrow back.
+It changes the arrow while it runs, and puts it back when I turn the cat off or quit. If it crashes, a small helper puts the arrow back.
 
 ## The files
 
@@ -44,7 +44,8 @@ It changes the arrow while it runs, and puts it back when I hide the cat or quit
 | `start.pyw` | Double-click this |
 | `cat_art.py` | The drawings |
 | `cat_brain.py` | What the cat does and where it goes |
-| `cat_cursor.py` | The Windows part: the window, the pointer and the menu |
+| `cat_settings.py` | The settings window |
+| `cat_cursor.py` | The Windows part: the cat on the screen and the pointer |
 
 There is no Mac version yet. `cat_brain.py` would work there as it is, and `python cat_art.py some_folder` on Windows saves every picture as a PNG that a Mac version could use.
 
