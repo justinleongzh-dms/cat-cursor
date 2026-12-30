@@ -1,8 +1,8 @@
 # Cat Cursor
 
-A little cat that chases a red laser dot, which is my mouse pointer. For Windows.
+A little cat (or dog) that chases a red laser dot, which is my mouse pointer. For Windows.
 
-![The six cats and the laser dot](cats.png)
+![Seven cats, two dogs and the laser dot](cats.png)
 
 I saw a paid cat cursor and wanted to make my own. I made this one with Claude. All the drawings are made from scratch in code, so there are no picture files to load and the cat is sharp at any size.
 
@@ -27,8 +27,10 @@ Open `start.pyw` again, or click the cat's face next to the clock (it may be beh
 <img src="settings.png" width="420" alt="The settings window">
 
 - **Turn off** gives me my normal mouse back. Ctrl+Alt+Shift+C does the same, and turns the cat on again.
-- Six cats, four kinds of eyes, four sizes
-- Red laser pointer, normal arrow, or only the cat
+- Seven cats: Tangle, Tabby, Midnight, Smoke, Patches, Latte and Tuxedo
+- Two dogs: Kona, a fluffy white dog I know, and Golden, a golden retriever. They wag their tails
+- Four kinds of eyes, four sizes
+- Red laser pointer, normal arrow, or only the pet
 - Every choice works right away, and closing the window keeps it
 
 ## Is it safe?

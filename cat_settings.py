@@ -1,6 +1,6 @@
 # Cat Cursor: the settings window.
 #
-# One small window: on/off, which cat, which eyes, how big, which pointer.
+# One small window: on/off, which cat or dog, which eyes, how big, which pointer.
 # Every choice works straight away. Closing the window leaves the cat as it is.
 
 import ctypes
@@ -9,7 +9,7 @@ from ctypes import wintypes as w
 import cat_art
 from cat_art import INT, F, P, declare, gdiplus
 
-WIDTH, HEIGHT = 460, 572         # inside the window, at 100% scaling
+WIDTH, HEIGHT = 460, 662         # inside the window, at 100% scaling
 EDGE = 24                        # empty space at the sides
 GAP = 8
 
@@ -187,18 +187,20 @@ class SettingsWindow:
         # On and off
         on = not app.hidden
         self.box(EDGE, 20, inside, 68, CARD, 12)
-        self.text("The cat is on" if on else "The cat is off", EDGE + 18, 30, 240, 24, 16, WHITE, bold=True)
+        self.text(app.coat + (" is on" if on else " is off"), EDGE + 18, 30, 240, 24, 16, WHITE, bold=True)
         self.text("Ctrl+Alt+Shift+C does the same" if on else "Your normal mouse is back", EDGE + 18, 55, 240, 20, 12, GREY)
         self.button(EDGE + inside - 122, 34, 106, 40, "Turn off" if on else "Turn on", not on, lambda: app.turn(app.hidden),
                     size=14)
 
         y = 104
-        self.text("Cat", EDGE, y, 200, 20, 13, GREY)
-        tile = (inside - 5 * GAP) / 6
+        self.text("Pet", EDGE, y, 200, 20, 13, GREY)
+        tile = (inside - 4 * GAP) / 5
         for i, coat in enumerate(cat_art.COATS):
-            self.tile(EDGE + i * (tile + GAP), y + 24, tile, 82, coat, coat == app.coat, (coat, app.eyes, "open"), 48,
+            row, column = divmod(i, 5)
+            self.tile(EDGE + column * (tile + GAP), y + 24 + row * (82 + GAP), tile, 82, coat, coat == app.coat,
+                      (coat, app.eyes, "open"), 58 if cat_art.COATS[coat].get("dog") else 48,
                       lambda coat=coat: app.choose("coat", coat))
-        y += 122
+        y += 212
         self.text("Eyes", EDGE, y, 200, 20, 13, GREY)
         tile = (inside - 3 * GAP) / 4
         for i, eyes in enumerate(cat_art.EYES):

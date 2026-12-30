@@ -12,7 +12,7 @@
 # Ctrl+Alt+Shift+C turns the cat off (normal mouse) and on again.
 #
 # What it reads: where the mouse is, and whether a mouse button was pressed. Not the keyboard, no internet.
-# What it changes: the arrow. It becomes a red laser dot, or see-through with "Only the cat". Text, resize and
+# What it changes: the arrow. It becomes a red laser dot, or see-through with "Only the pet". Text, resize and
 # waiting pointers stay normal. Hiding or closing the cat brings the arrow back. If this program ever crashes,
 # a small helper brings it back. Windows also does that at the next sign-in, because the change is never saved.
 #
@@ -42,7 +42,7 @@ LOG = os.path.join(HOME, "problem.txt")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 SIZES = [("Tiny", 34), ("Small", 44), ("Medium", 60), ("Large", 84)]       # height at 100% scaling
-POINTERS = [("Red laser pointer", "laser"), ("Normal arrow", "arrow"), ("Only the cat", "cat")]
+POINTERS = [("Red laser pointer", "laser"), ("Normal arrow", "arrow"), ("Only the pet", "cat")]
 ROOM = {"laser": (12, 12), "arrow": (4, 15), "cat": (0, 0)}      # space the pointer needs on its left and right
 CAT_HEIGHT = 87              # the same height in steps of the drawing grid
 TILT_STEP = 14               # the cat leans in steps of this many degrees
@@ -310,7 +310,7 @@ class CatWindow:
     # ----- Settings -----
 
     def normal_look(self):
-        self.coat = "Ginger"
+        self.coat = "Tangle"
         self.eyes = "Round"
         self.size = 44
         self.pointer = "laser"       # or "arrow", or "cat" for only the cat
@@ -504,7 +504,7 @@ class CatWindow:
         self.menu_open = True
         menu = user32.CreatePopupMenu()
         user32.AppendMenuW(menu, 0, 1, "Settings")
-        user32.AppendMenuW(menu, 0, 2, ("Turn the cat on" if self.hidden else "Turn the cat off") + "\tCtrl+Alt+Shift+C")
+        user32.AppendMenuW(menu, 0, 2, ("Turn on" if self.hidden else "Turn off") + "\tCtrl+Alt+Shift+C")
         user32.AppendMenuW(menu, 0, 3, "Quit")
         user32.SetForegroundWindow(self.window)      # so the menu closes when I click somewhere else
         x, y = mouse_position()
