@@ -24,11 +24,13 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import winreg
 from collections import OrderedDict
 from ctypes import wintypes as w
+from xml.sax.saxutils import escape
 
 HOME = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HOME)
@@ -39,6 +41,7 @@ from cat_settings import SettingsWindow
 
 SETTINGS = os.path.join(HOME, "settings.json")
 LOG = os.path.join(HOME, "problem.txt")
+TASK = "CatCursor"           # its name in Windows' Task Scheduler
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 SIZES = [("Tiny", 34), ("Small", 44), ("Medium", 60), ("Large", 84)]       # height at 100% scaling
@@ -52,6 +55,9 @@ FAST_TICK, CALM_TICK = 15, 33        # thousandths of a second between pictures
 
 # The Start menu and similar Windows panels always cover the cat, so the arrow must show there
 PANELS = {"Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow", "Shell_InputSwitchTopLevelWindow"}
+# Deskflow shares one mouse between computers. While the mouse is on the other one, it parks the mouse here in the
+# middle of the main screen, under this little window. The cat must not run there.
+PARKING = "DeskflowDesk"
 ARROWS = [32512, 32649, 32650]       # the normal arrow, the link hand, the arrow with a circle
 
 
@@ -131,6 +137,8 @@ declare(user32, "SetSystemCursor", w.BOOL, w.HANDLE, w.DWORD)
 declare(user32, "SystemParametersInfoW", w.BOOL, w.UINT, w.UINT, P, w.UINT)
 declare(user32, "DestroyIcon", w.BOOL, w.HICON)
 declare(user32, "FindWindowW", w.HWND, w.LPCWSTR, w.LPCWSTR)
+declare(user32, "IsWindowVisible", w.BOOL, w.HWND)
+declare(user32, "GetWindowRect", w.BOOL, w.HWND, P)
 declare(user32, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 declare(user32, "AllowSetForegroundWindow", w.BOOL, w.DWORD)
 declare(user32, "GetIconInfo", w.BOOL, w.HANDLE, P)
@@ -199,6 +207,17 @@ def over_a_windows_panel(mouse):
     return name.value in PANELS
 
 
+def is_parked(mouse, parking):
+    """Is the mouse on another computer now? parking = Deskflow's window, if there is one."""
+    if not parking:
+        return False
+    if user32.IsWindowVisible(parking):
+        return True
+    spot = w.RECT()                  # the mouse can get there a moment before the window shows
+    user32.GetWindowRect(parking, ctypes.byref(spot))
+    return spot.right - spot.left < 5 and abs(mouse[0] - spot.left) < 3 and abs(mouse[1] - spot.top) < 3
+
+
 # ---------- The arrow ----------
 
 def hide_arrow():
@@ -245,7 +264,33 @@ def guard(process_id):
 
 # ---------- Start with Windows ----------
 
-def starts_with_windows():
+# A task in Windows' Task Scheduler starts the cat as soon as I sign in. The usual list of startup programs is only
+# the backup: Windows opens those one by one, so there the cat can come minutes late.
+
+TASK_FORM = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author">
+    <UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>
+  </Principal></Principals>
+  <Settings>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{program}</Command><Arguments>{arguments}</Arguments></Exec></Actions>
+</Task>"""
+
+
+def task_scheduler(*what):
+    """Ask Windows' Task Scheduler something. True = it worked."""
+    program = os.path.join(os.environ["SystemRoot"], "System32", "schtasks.exe")
+    return subprocess.run([program, *what], capture_output=True, stdin=subprocess.DEVNULL,
+                          creationflags=0x08000000).returncode == 0
+
+
+def in_startup_list():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
             winreg.QueryValueEx(key, "CatCursor")
@@ -254,12 +299,32 @@ def starts_with_windows():
         return False
 
 
+def starts_with_windows():
+    return in_startup_list() or task_scheduler("/query", "/tn", TASK)
+
+
+def make_task():
+    form = TASK_FORM.format(user=escape(os.environ["USERDOMAIN"] + "\\" + os.environ["USERNAME"]),
+                            program=escape(sys.executable), arguments=escape(f'-I "{os.path.abspath(__file__)}" --quiet'))
+    file = os.path.join(tempfile.gettempdir(), TASK + ".xml")
+    with open(file, "w", encoding="utf-16") as f:
+        f.write(form)
+    made = task_scheduler("/create", "/tn", TASK, "/xml", file, "/f")
+    os.remove(file)
+    return made
+
+
 def set_starts_with_windows(on):
+    if on:
+        made = make_task()
+    else:
+        made = False
+        task_scheduler("/delete", "/tn", TASK, "/f")
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-        if on:
+        if on and not made:
             command = f'"{sys.executable}" -I "{os.path.abspath(__file__)}" --quiet'
             winreg.SetValueEx(key, "CatCursor", 0, winreg.REG_SZ, command)
-        else:
+        elif in_startup_list():
             winreg.DeleteValue(key, "CatCursor")
 
 
@@ -284,8 +349,10 @@ class CatWindow:
         self.icon = None
         self.menu_open = False
         self.settings = None
+        self.starts = None           # with Windows? Asked once, because asking is slow
 
-        x, y = mouse_position()
+        self.parking = None          # Deskflow's window
+        self.mouse = x, y = mouse_position()         # where the mouse was last on this computer
         self.cat = Cat(x + 60, y + 90)
 
         self.procedure = WNDPROC(self.on_message)
@@ -336,10 +403,13 @@ class CatWindow:
         self.settings.repaint()
 
     def starts_with_windows(self):
-        return starts_with_windows()
+        if self.starts is None:
+            self.starts = starts_with_windows()
+        return self.starts
 
     def set_starts_with_windows(self, on):
         set_starts_with_windows(on)
+        self.starts = None           # look again what Windows says
 
     def quit(self):
         user32.DestroyWindow(self.window)
@@ -374,15 +444,20 @@ class CatWindow:
         now = time.perf_counter()
         seconds = min(0.1, now - self.last_time)
         self.last_time = now
-        mouse = mouse_position()
         left_click, right_click = mouse_clicks()
         self.settings.tick(now)
 
         if now > self.next_check:    # four times a second
             self.next_check = now + 0.25
+            self.parking = user32.FindWindowW(PARKING, None)
             self.away = something_fills_the_screen() or on_a_locked_screen()
             if self.on_screen:       # stay above windows and menus that opened later
                 user32.SetWindowPos(self.window, w.HWND(-1), 0, 0, 0, 0, 0x0213)
+
+        mouse = mouse_position()
+        if is_parked(mouse, self.parking):
+            mouse, left_click, right_click = self.mouse, False, False        # stay where the mouse left
+        self.mouse = mouse
 
         visible = not self.hidden and not self.away
         pointer = "arrow" if self.hidden else self.pointer
@@ -567,6 +642,8 @@ def run(quiet=False):
     user32.SetProcessDpiAwarenessContext(P(-4))      # stay sharp on screens with different scaling
     cat_art.start_drawing_tools()
     cat_window = CatWindow()
+    if in_startup_list():            # from an older version: move it to the quick way
+        set_starts_with_windows(True)
     if not quiet:
         cat_window.settings.open()
     message = w.MSG()
@@ -585,7 +662,9 @@ def main():
         return
     only_one = kernel32.CreateMutexW(None, False, "Local\\CatCursor")
     if ctypes.get_last_error() == 183:
-        # A cat is already on the screen: open its settings
+        # A cat is already on the screen: open its settings, unless it was Windows that started this one
+        if "--quiet" in sys.argv:
+            return
         user32.AllowSetForegroundWindow(0xFFFFFFFF)
         user32.PostMessageW(user32.FindWindowW("CatCursor", None), 0x8002, 0, 0)
         return
