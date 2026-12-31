@@ -10,6 +10,8 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--icon" {
     exit(CGImageDestinationFinalize(picture) ? 0 : 1)
 }
 
+if CommandLine.arguments.contains("--hide-pointer") { runPointerHelper() }
+
 // A cat is already on the screen: open its settings instead
 let me = NSRunningApplication.current
 let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "none").filter { $0 != me }

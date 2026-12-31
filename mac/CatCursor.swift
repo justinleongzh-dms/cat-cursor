@@ -23,6 +23,7 @@ let LASER_SIZE = 32.0
 
 let FAST_TICK = 1 / 90.0, CALM_TICK = 1 / 30.0       // seconds between pictures
 let OPEN_SETTINGS = Notification.Name("CatCursorOpenSettings")
+let MOUSE_SHARING_APPS = ["deskflow", "synergy", "barrier", "input leap"]
 let SLIDESHOW_APPS = ["com.microsoft.Powerpoint", "com.apple.iWork.Keynote", "com.apple.Keynote"]
 
 /// Everything I can choose.
@@ -78,10 +79,13 @@ enum StartWithMac {
 // ---------- A see-through window with one picture in it ----------
 
 final class PictureWindow: NSWindow {
-    private var shown: CGImage?
+    private(set) var shown: CGImage?
+    private let layer = CALayer()
 
-    init(level: Int) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: .borderless, backing: .buffered, defer: false)
+    /// size = room for the largest picture. The window never changes size: that would make macOS reset the pointer
+    /// of the app below it to an arrow.
+    init(level: Int, size: NSSize) {
+        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -91,6 +95,8 @@ final class PictureWindow: NSWindow {
         self.level = NSWindow.Level(level)   // above other windows, menus and the Dock
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         contentView!.wantsLayer = true
+        contentView!.layer!.addSublayer(layer)
+        disableCursorRects()
     }
 
     override var canBecomeKey: Bool { false }
@@ -99,17 +105,18 @@ final class PictureWindow: NSWindow {
 
     /// left and top are measured from the top left corner of the main screen.
     func show(_ picture: CGImage, left: Double, top: Double, sharpness: Double) {
-        let width = Double(picture.width) / sharpness, height = Double(picture.height) / sharpness
         let x = (left * sharpness).rounded() / sharpness
-        let y = ((mainScreenHeight() - top - height) * sharpness).rounded() / sharpness
-        let place = NSRect(x: x, y: y, width: width, height: height)
-        if place.size != frame.size { setFrame(place, display: false) } else if place.origin != frame.origin { setFrameOrigin(place.origin) }
-        if picture !== shown {
+        let y = ((mainScreenHeight() - top - frame.height) * sharpness).rounded() / sharpness
+        let place = NSPoint(x: x, y: y)
+        if place != frame.origin { setFrameOrigin(place) }
+        if picture !== shown || layer.contentsScale != sharpness {
             shown = picture
+            let width = Double(picture.width) / sharpness, height = Double(picture.height) / sharpness
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            contentView!.layer!.contentsScale = sharpness
-            contentView!.layer!.contents = picture
+            layer.contentsScale = sharpness
+            layer.contents = picture
+            layer.frame = NSRect(x: 0, y: frame.height - height, width: width, height: height)       // in the top left corner
             CATransaction.commit()
         }
         if !isVisible { orderFrontRegardless() }
@@ -193,9 +200,8 @@ final class CatApp: NSObject, NSApplicationDelegate {
     private var locked = false
     private let pointer = CatPointer()
     private var cat: Cat!
-    private let catWindow = PictureWindow(level: Int(CGWindowLevelForKey(.cursorWindow)) - 2)
-    private let laserWindow = PictureWindow(level: Int(CGWindowLevelForKey(.cursorWindow)) - 1)
-    private var laserShown = false
+    private let catWindow = PictureWindow(level: Int(CGWindowLevelForKey(.cursorWindow)) - 2, size: NSSize(width: 144, height: 150))
+    private let laserWindow = PictureWindow(level: Int(CGWindowLevelForKey(.cursorWindow)) - 1, size: NSSize(width: 160, height: 160))
     private var lasers: [String: CGImage] = [:]
 
     private struct PictureKey: Hashable {
@@ -233,7 +239,7 @@ final class CatApp: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    func applicationWillTerminate(_ notification: Notification) { pointer.show() }
+    func applicationWillTerminate(_ notification: Notification) { pointer.stop() }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
         settings.open()
@@ -340,11 +346,7 @@ final class CatApp: NSObject, NSApplicationDelegate {
     }
 
     private func mouseMoved() {
-        guard laserShown else {
-            if !off && !away && look.pointer != "arrow" { tick() }     // the pointer may just have come back
-            return
-        }
-        showLaser(at: mousePosition(), link: laserIsLink)
+        if !off && !away { changePointer(look.pointer, mousePosition(), ProcessInfo.processInfo.systemUptime) }
     }
 
     private func tick() {
@@ -379,33 +381,42 @@ final class CatApp: NSObject, NSApplicationDelegate {
 
     // ----- The pointer -----
 
-    private var laserIsLink = false
     private var restingAt = Point(0, 0)
-    private var checksLeft: [Double] = []
+    private var restingSince = 0.0
+    private var copy: (number: Int, sharpness: Double, picture: CGImage)?       // the last text or resize pointer I drew
 
-    /// Only the arrow and the link hand are replaced. Text, resize and waiting pointers stay normal.
+    /// While the cat is on, the real pointer stays hidden all the time, so the old arrow can never flash by.
+    /// Instead of the arrow and the link hand comes the laser. Text and resize pointers are drawn as they are.
     private func changePointer(_ wanted: String, _ mouse: Point, _ now: Double) {
-        let kind = wanted == "arrow" ? .other : pointer.kind(now: now)
-        if mouse.x != restingAt.x || mouse.y != restingAt.y {
-            restingAt = mouse
-            checksLeft = [now + 1, now + 5]
-        } else if let next = checksLeft.first, now > next {      // the mouse stopped: maybe it left this Mac
-            checksLeft.removeFirst()
-            pointer.checkOthers()
-        }
-        if kind == .other || pointer.hide() != .hidden {
+        guard wanted != "arrow", pointer.hide() else {
             pointer.show()
             laserWindow.hide()
-            laserShown = false
             return
         }
-        laserShown = wanted == "laser"
-        if laserShown {
-            laserIsLink = kind == .link
-            showLaser(at: mouse, link: laserIsLink)
+        pointer.look(now: now)
+        if mouse.x != restingAt.x || mouse.y != restingAt.y {
+            restingAt = mouse
+            restingSince = now
+        }
+        if now - restingSince > 1.5 && mouseMayHaveLeft(mouse) {
+            laserWindow.hide()               // it comes back as soon as the mouse moves
+        } else if pointer.kind == .other {
+            showCopy(at: mouse)
+        } else if wanted == "laser" {
+            showLaser(at: mouse, link: pointer.kind == .link)
         } else {
             laserWindow.hide()
         }
+    }
+
+    /// With an app like Deskflow, one mouse works on two computers. When it goes to the other one, it stops here
+    /// at the edge of the screens.
+    private func mouseMayHaveLeft(_ mouse: Point) -> Bool {
+        let step = 80.0
+        let around = [Point(mouse.x - step, mouse.y), Point(mouse.x + step, mouse.y), Point(mouse.x, mouse.y - step), Point(mouse.x, mouse.y + step)]
+        let height = mainScreenHeight()
+        let atEdge = around.contains { p in !NSScreen.screens.contains { $0.frame.contains(NSPoint(x: p.x, y: height - p.y)) } }
+        return atEdge && NSWorkspace.shared.runningApplications.contains { MOUSE_SHARING_APPS.contains(($0.localizedName ?? "").lowercased()) }
     }
 
     private func showLaser(at mouse: Point, link: Bool) {
@@ -414,6 +425,26 @@ final class CatApp: NSObject, NSApplicationDelegate {
         let picture = lasers[key] ?? drawLaser(pixels: Int(LASER_SIZE * sharpness), link: link)
         lasers[key] = picture
         laserWindow.show(picture, left: mouse.x - LASER_SIZE / 2, top: mouse.y - LASER_SIZE / 2, sharpness: sharpness)
+    }
+
+    /// The text or resize pointer, as big as I chose in System Settings.
+    private func showCopy(at mouse: Point) {
+        guard let real = pointer.picture else { return }
+        let sharpness = screenAt(mouse)?.backingScaleFactor ?? 2
+        let chosen = UserDefaults(suiteName: "com.apple.universalaccess")?.double(forKey: "mouseDriverCursorSize") ?? 1
+        let bigger = max(1, min(4, chosen))
+        if copy == nil || copy!.number != pointer.pictureNumber || copy!.sharpness != sharpness {
+            let size = real.image.size, scale = bigger * sharpness
+            let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
+            guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: canvas, flipped: false)
+            real.image.draw(in: NSRect(x: 0, y: Double(height) - size.height * scale, width: size.width * scale, height: size.height * scale))
+            NSGraphicsContext.restoreGraphicsState()
+            copy = (pointer.pictureNumber, sharpness, canvas.makeImage()!)
+        }
+        laserWindow.show(copy!.picture, left: mouse.x - real.hotSpot.x * bigger, top: mouse.y - real.hotSpot.y * bigger, sharpness: sharpness)
     }
 
     // ----- The cat -----
@@ -452,6 +483,16 @@ final class CatApp: NSObject, NSApplicationDelegate {
         later("CAT_QUIT") { NSApp.terminate(nil) }
         later("CAT_OFF") { [unowned self] in turn(on: false) }
         later("CAT_ON") { [unowned self] in turn(on: true) }
+        if let folder = wishes["CAT_SHOTS"] {        // every pointer picture, as a file
+            var last: CGImage?
+            watchers.append(Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [unowned self] _ in
+                guard let now = laserWindow.shown, now !== last else { return }
+                last = now
+                let f = laserWindow.frame
+                print("pointer picture", now.width, now.height, "window", f, "mouse", NSEvent.mouseLocation, "kind", pointer.kind); fflush(stdout)
+                try? NSBitmapImageRep(cgImage: now).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(folder)/shot\(pointer.pictureNumber).png"))
+            })
+        }
         later("CAT_PRESS_AT") { [unowned self] in
             for name in wishes["CAT_PRESS"]!.split(separator: ",") {
                 settings.press(String(name))
